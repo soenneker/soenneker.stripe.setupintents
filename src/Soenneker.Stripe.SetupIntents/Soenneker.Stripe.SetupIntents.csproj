@@ -49,6 +49,6 @@
 
     <ItemGroup>
         <PackageReference Include="Soenneker.Stripe.Client" Version="11.0.1631" />
-        <PackageReference Include="Soenneker.Stripe.Enums.SetupIntentUsage" Version="11.0.88" />
+        <PackageReference Include="Soenneker.Stripe.Enums.SetupIntentUsage" Version="11.0.89" />
     </ItemGroup>
 </Project>
