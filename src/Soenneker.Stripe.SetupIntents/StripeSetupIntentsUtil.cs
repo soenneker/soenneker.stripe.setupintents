@@ -1,11 +1,11 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using Soenneker.Stripe.Client;
+using Microsoft.Kiota.Abstractions;
 using Soenneker.Stripe.Client.Abstract;
 using Soenneker.Stripe.OpenApiClient.Models;
+using Soenneker.Stripe.OpenApiClient.V1.Setup_intents;
 using Soenneker.Stripe.SetupIntents.Abstract;
 
 namespace Soenneker.Stripe.SetupIntents;
@@ -24,7 +24,7 @@ public sealed class StripeSetupIntentsUtil(IStripeClientUtil client) : IStripeSe
             MandateData = mandateOptions, AutomaticPaymentMethods = new() { Enabled = true }
         };
         var api = await client.Get(cancellationToken);
-        return await api.V1.Setup_intents.PostAsync(options, c => new StripeRequestOptions { IdempotencyKey = idempotencyKey }.Apply(c.Headers), cancellationToken)
+        return await api.V1.Setup_intents.PostAsync(options, string.IsNullOrWhiteSpace(idempotencyKey) ? null : ConfigureIdempotency(idempotencyKey), cancellationToken)
             ?? throw new InvalidOperationException("Stripe returned an empty setup intent.");
     }
 
@@ -48,7 +48,14 @@ public sealed class StripeSetupIntentsUtil(IStripeClientUtil client) : IStripeSe
     public async ValueTask<SetupIntent> Update(string id, Dictionary<string, string> metadata, CancellationToken cancellationToken = default)
     {
         var options = new PostSetupIntentsIntentXWwwFormUrlencodedRequest();
-        options.Metadata = new() { PostSetupIntentsIntentXWwwFormUrlencodedRequestMetadataAnyOf1 = new() { AdditionalData = metadata.ToDictionary(pair => pair.Key, pair => (object)pair.Value) } };
+        ArgumentNullException.ThrowIfNull(metadata, "source");
+        var fields = new PostSetupIntentsIntentXWwwFormUrlencodedRequestMetadataAnyOf1();
+        var data = fields.AdditionalData;
+        if (data is Dictionary<string, object> dictionary)
+            dictionary.EnsureCapacity(metadata.Count);
+        foreach (var pair in metadata)
+            data.Add(pair.Key, pair.Value);
+        options.Metadata = new() { PostSetupIntentsIntentXWwwFormUrlencodedRequestMetadataAnyOf1 = fields };
         var api = await client.Get(cancellationToken);
         return await api.V1.Setup_intents[id].PostAsync(options, cancellationToken: cancellationToken)
             ?? throw new InvalidOperationException("Stripe returned an empty intent.");
@@ -60,9 +67,16 @@ public sealed class StripeSetupIntentsUtil(IStripeClientUtil client) : IStripeSe
         List<SetupIntent>? result = null;
         var endpoint = api.V1.Setup_intents;
         string? cursor = null;
+        Action<RequestConfiguration<Setup_intentsRequestBuilder.Setup_intentsRequestBuilderGetQueryParameters>> configurePage = c =>
+        {
+            c.QueryParameters.Customer = customerId;
+            c.QueryParameters.Limit = 100;
+            c.QueryParameters.StartingAfter = cursor;
+        };
+
         do
         {
-            var page = await endpoint.GetAsync(c => { c.QueryParameters.Customer = customerId; c.QueryParameters.Limit = 100; c.QueryParameters.StartingAfter = cursor; }, cancellationToken);
+            var page = await endpoint.GetAsync(configurePage, cancellationToken);
             if (page?.Data is not { Count: > 0 }) break;
             if (result == null) result = page.Data;
             else result.AddRange(page.Data);
@@ -76,6 +90,10 @@ public sealed class StripeSetupIntentsUtil(IStripeClientUtil client) : IStripeSe
         return await api.V1.Setup_intents[id].Cancel.PostAsync(new(), cancellationToken: cancellationToken)
             ?? throw new InvalidOperationException("Stripe returned an empty intent.");
     }
+
+    private static Action<RequestConfiguration<DefaultQueryParameters>> ConfigureIdempotency(string key) =>
+        config => config.Headers.Add("Idempotency-Key", key);
+
     public void Dispose() { }
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
